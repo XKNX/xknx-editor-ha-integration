@@ -113,6 +113,19 @@ async def test_a_floor_or_area_removed_in_home_assistant_is_made_again(
     assert kitchen.floor_id == ground.floor_id
 
 
+async def test_an_area_on_a_floor_removed_in_home_assistant_is_on_none(
+    hass: HomeAssistant,
+) -> None:
+    links = AreaLinks(hass)
+    await links.async_apply([_floor("g:2", "Ground Floor")], [])
+    assert links.links is not None
+    fr.async_get(hass).async_delete(links.links["g:2"])
+    # Only a new room of that floor is sent.
+    assert await links.async_apply([], [_area("g:3", "Kitchen", "g:2")]) == 1
+    kitchen = ar.async_get(hass).async_get_area_by_name("Kitchen")
+    assert kitchen is not None and kitchen.floor_id is None
+
+
 @pytest.mark.parametrize(
     ("floors", "areas"),
     [

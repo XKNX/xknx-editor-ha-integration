@@ -1,7 +1,9 @@
 """The link to the editor: sign-in, the KNX integration's state, the editor's project."""
 
 import asyncio
+import base64
 import contextlib
+import logging
 from collections.abc import AsyncGenerator, Callable
 from importlib import metadata
 from typing import Any
@@ -283,6 +285,26 @@ async def test_an_editor_without_the_link_is_asked_again_later(
     await client.close()
 
 
+async def test_an_editor_that_does_not_let_the_link_in_is_asked_again_later(
+    hass: HomeAssistant, editor: _Editor, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=link_module.__name__)
+    # Signed in, but the editor closes its /host websocket at once.
+    editor.refuse = True
+    client = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
+    link = EditorLink(hass, _Manager(editor, client), "0.9.12")  # type: ignore[arg-type]
+    with patch.object(link_module, "_RETRY_SECONDS", 0.05):
+        task = asyncio.create_task(link.async_run())
+        await _until(lambda: "the editor closed the link (4403)" in caplog.text)
+        assert editor.connections == 0
+        editor.refuse = False
+        await editor.next("hello")
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    await client.close()
+
+
 async def test_what_the_knx_integration_knows_reaches_the_editor(
     hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
 ) -> None:
@@ -330,6 +352,13 @@ async def test_the_recorded_telegrams_are_given(
     assert result["error"] == "the KNX integration's telegram history is not ready"
     await editor.socket.send_json({"type": "telegram_history", "id": 6, "hours": "x"})
     assert (await editor.next("result"))["error"]
+
+    async def broken(_hass: HomeAssistant, _hours: int) -> list[dict[str, Any]]:
+        raise RuntimeError("store closed")
+
+    with patch.object(link_module, "async_telegram_history", broken):
+        await editor.socket.send_json({"type": "telegram_history", "id": 7})
+        assert (await editor.next("result"))["error"] == "store closed"
 
 
 async def test_the_function_suggestions_are_given(
@@ -406,6 +435,18 @@ async def test_floors_and_areas_for_the_editor(
     result = await editor.next("result")
     assert result["id"] == 10 and result["error"]
 
+    async def broken(_floors: Any, _areas: Any) -> int:
+        raise RuntimeError("database locked")
+
+    link, _manager = linked
+    with patch.object(link.areas, "async_apply", broken):
+        await editor.socket.send_json({"type": "apply_areas", "id": 11, "floors": [], "areas": []})
+        assert await editor.next("result") == {
+            "type": "result",
+            "id": 11,
+            "error": "database locked",
+        }
+
 
 async def test_entities_are_checked_and_created_for_the_editor(
     hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
@@ -444,6 +485,122 @@ async def test_entities_are_checked_and_created_for_the_editor(
     await editor.socket.send_json({"type": "check_entities", "id": 6, "entities": "x"})
     result = await editor.next("result")
     assert result["id"] == 6 and result["error"]
+
+
+async def test_entities_follow_the_editors_functions(
+    hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
+) -> None:
+    link, _manager = linked
+    await editor.next("entity_links")
+    asked: list[tuple[str, Any]] = []
+
+    async def update(entities: Any) -> tuple[list[str], dict[str, str]]:
+        asked.append(("update", entities))
+        return ["g:function:1"], {"g:function:2": "not created by the editor"}
+
+    async def delete(keys: Any) -> tuple[list[str], dict[str, str]]:
+        asked.append(("delete", keys))
+        return ["g:function:1"], {}
+
+    entities = [{"key": "g:function:1", "knx": {}}, {"key": "g:function:2", "knx": {}}]
+    assert editor.socket is not None
+    with (
+        patch.object(link.entities, "async_update", update),
+        patch.object(link.entities, "async_delete", delete),
+    ):
+        await editor.socket.send_json({"type": "update_entities", "id": 1, "entities": entities})
+        assert await editor.next("result") == {
+            "type": "result",
+            "id": 1,
+            "error": None,
+            "updated": ["g:function:1"],
+            "errors": {"g:function:2": "not created by the editor"},
+        }
+        await editor.socket.send_json(
+            {"type": "delete_entities", "id": 2, "keys": ["g:function:1"]}
+        )
+        assert await editor.next("result") == {
+            "type": "result",
+            "id": 2,
+            "error": None,
+            "removed": ["g:function:1"],
+            "errors": {},
+        }
+    assert asked == [("update", entities), ("delete", ["g:function:1"])]
+
+
+async def test_the_time_server_and_the_keys_of_the_editor(
+    hass: HomeAssistant,
+    editor: _Editor,
+    linked: tuple[EditorLink, _Manager],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await editor.next("knx")
+    taken: list[Any] = []
+
+    async def set_time_server(_hass: HomeAssistant, addresses: Any) -> None:
+        if addresses == "x":
+            raise KnxError("not a time server configuration")
+        taken.append(addresses)
+
+    async def set_keyring(_hass: HomeAssistant, keyring: bytes, password: str) -> None:
+        if password == "crash":
+            raise RuntimeError("disk full")
+        taken.append((keyring, password))
+
+    assert editor.socket is not None
+    with (
+        patch.object(link_module, "async_set_time_server", set_time_server),
+        patch.object(link_module, "async_set_keyring", set_keyring),
+    ):
+        addresses = {"time": "0/0/1", "date": None, "datetime": None}
+        await editor.socket.send_json({"type": "set_time_server", "id": 1, "addresses": addresses})
+        assert await editor.next("result") == {"type": "result", "id": 1, "error": None}
+        await editor.socket.send_json({"type": "set_time_server", "id": 2, "addresses": "x"})
+        assert (await editor.next("result"))["error"] == "not a time server configuration"
+
+        keyring = base64.b64encode(b"<Keyring/>").decode()
+        await editor.socket.send_json(
+            {"type": "set_keyring", "id": 3, "keyring": keyring, "password": "secret"}
+        )
+        assert await editor.next("result") == {"type": "result", "id": 3, "error": None}
+        # Not base64: refused before the KNX integration sees it.
+        await editor.socket.send_json(
+            {"type": "set_keyring", "id": 4, "keyring": "not base64!", "password": "secret"}
+        )
+        assert (await editor.next("result"))["error"]
+        await editor.socket.send_json(
+            {"type": "set_keyring", "id": 5, "keyring": keyring, "password": "crash"}
+        )
+        assert (await editor.next("result"))["error"] == "disk full"
+    assert taken == [addresses, (b"<Keyring/>", "secret")]
+    assert "The entities could not be checked or created" in caplog.text
+
+
+async def test_group_telegrams_of_the_editor(
+    hass: HomeAssistant,
+    editor: _Editor,
+    linked: tuple[EditorLink, _Manager],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await editor.next("knx")
+    sent: list[Any] = []
+
+    async def send(_hass: HomeAssistant, message: Any) -> None:
+        if message.get("address") == "x":
+            raise KnxError("not a group address")
+        sent.append(message)
+
+    assert editor.socket is not None
+    with patch.object(link_module, "async_send_group", send):
+        telegram = {"type": "group_send", "address": "1/2/3", "payload": 1}
+        await editor.socket.send_json(telegram)
+        # A wrong one does not end the link; neither is answered.
+        await editor.socket.send_json({"type": "group_send", "address": "x", "payload": 1})
+        await editor.handled()
+    assert sent == [telegram]
+    assert "The editor's group telegram was not sent" in caplog.text
+    assert editor.connections == 1
 
 
 def _issue(hass: HomeAssistant) -> ir.IssueEntry | None:

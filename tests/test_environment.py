@@ -1,5 +1,6 @@
 """The editor's environment: when it is created and filled, and with what."""
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -133,6 +134,39 @@ async def test_check_names_why_the_packages_cannot_be_imported(tmp_path: Path) -
     assert await environment._check(tmp_path / "python") is not None
     problem = await environment._check(Path(environment.sys.executable))
     assert problem is None or "Error" in problem
+
+
+def _python(folder: Path, script: str) -> Path:
+    """A stand-in for the environment's Python: a shell script."""
+    python = folder / "python"
+    python.write_text(f"#!/bin/sh\n{script}\n")
+    python.chmod(0o755)
+    return python
+
+
+@pytest.mark.parametrize(
+    ("script", "problem"),
+    [
+        ("exit 0", None),
+        # The last line of what it wrote, or its exit code when it wrote nothing.
+        ("echo Traceback; echo 'ImportError: no numpy'; exit 1", "ImportError: no numpy"),
+        ("exit 3", "exit code 3"),
+    ],
+)
+async def test_check_of_the_packages(tmp_path: Path, script: str, problem: str | None) -> None:
+    assert await environment._check(_python(tmp_path, script)) == problem
+
+
+async def test_check_that_does_not_end_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(environment, "_CHECK_TIMEOUT", 0.2)
+    python = _python(tmp_path, f"echo $$ > {tmp_path / 'pid'}\nexec sleep 30")
+    assert await environment._check(python) == "importing took longer than 0.2 s"
+    # It does not live on.
+    pid = int((tmp_path / "pid").read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 async def test_uv_failure_names_the_output() -> None:

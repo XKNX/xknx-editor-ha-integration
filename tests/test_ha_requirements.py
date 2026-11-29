@@ -22,6 +22,12 @@ def test_requirements_of_the_installed_home_assistant() -> None:
     assert any(r.startswith("xknxproject==") for r in found)
 
 
+def test_without_home_assistant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ha_requirements, "find_spec", lambda _name: None)
+    with pytest.raises(SystemExit, match="not installed"):
+        ha_requirements.components_folder()
+
+
 def test_each_requirement_once(tmp_path: Path) -> None:
     _manifest(tmp_path, "knx", ["xknx==4.1.0", "shared==1"])
     _manifest(tmp_path, "frontend", ["shared==1", "home-assistant-frontend==20261028.4"])

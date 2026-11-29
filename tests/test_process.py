@@ -204,3 +204,16 @@ async def test_a_pid_file_of_another_process_is_ignored(
         await editor.async_stop()
     assert "left behind" not in caplog.text
     assert not process.is_editor(os.getpid())
+
+
+async def test_a_pid_file_of_an_editor_that_has_ended_is_ignored(
+    editor: EditorProcess, tmp_path: Path, caplog
+) -> None:
+    leftover = await _leftover(tmp_path)
+    leftover.terminate()
+    await leftover.wait()
+    assert not process.is_editor(leftover.pid)
+    async with aiohttp.ClientSession() as session:
+        await editor.async_start(session)
+    await editor.async_stop()
+    assert "left behind" not in caplog.text
