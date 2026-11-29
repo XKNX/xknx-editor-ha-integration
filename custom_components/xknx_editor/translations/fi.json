@@ -29,6 +29,10 @@
     "not_running": {
       "title": "XKNX Editor ei ole käynnissä",
       "description": "{status}\n\n```\n{detail}\n```\n\nIntegraatio yrittää automaattisesti uudelleen. Sen diagnostiikkatiedot sisältävät lisätietoja vikailmoitusta varten."
+    },
+    "xknxproject_unsupported": {
+      "title": "XKNX Editor ei voi lähettää projektiaan KNX-integraatiolle",
+      "description": "Home Assistant käyttää xknxproject-versiota {version}, tämä editorin versio tukee versioita {supported}. Päivitä XKNX Editor -integraatio."
     }
   }
 }

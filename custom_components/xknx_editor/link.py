@@ -11,6 +11,10 @@ the KNX integration's project and answers a request for the recorded telegrams
 (``telegram_history``) and for the KNX integration's entity suggestions for the building
 functions of the project it holds (``function_suggestions``, when ``knx`` says it has them). An
 editor without the link (an older version) is asked again now and then.
+
+Its hello names Home Assistant's xknxproject, whose format the KNX integration takes project data
+in; the editor's names the versions it can write. A repair issue says when Home Assistant's is not
+among them, until the editor says otherwise or the link ends.
 """
 
 from __future__ import annotations
@@ -21,15 +25,18 @@ import binascii
 import contextlib
 import json
 import logging
+import re
+from importlib import metadata
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import ClientTimeout, WSMsgType, hdrs
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .areas import AreaLinks
-from .const import EDITOR_COOKIE
+from .const import DOMAIN, EDITOR_COOKIE
 from .entities import EntityLinks
 from .knx_bridge import (
     KnxError,
@@ -65,6 +72,22 @@ _RETRY_SECONDS = 60.0
 _TIMEOUT = ClientTimeout(total=30)
 # The most hours of recorded telegrams the editor gets.
 _MAX_HISTORY_HOURS = 24 * 31
+# The repair issue while the editor cannot write project data for Home Assistant's xknxproject.
+ISSUE_XKNXPROJECT_UNSUPPORTED = "xknxproject_unsupported"
+
+
+def xknxproject_version() -> str | None:
+    """Home Assistant's installed xknxproject (reads its metadata: in the executor), None when it
+    cannot be determined."""
+    try:
+        return metadata.version("xknxproject")
+    except Exception:  # not installed, or broken metadata
+        return None
+
+
+def _major_minor(version: str) -> tuple[int, int] | None:
+    match = re.match(r"\s*(\d+)\.(\d+)", version)
+    return (int(match[1]), int(match[2])) if match else None
 
 
 class EditorLink:
@@ -79,6 +102,8 @@ class EditorLink:
         # The floors and areas the editor's spaces became, the entities its functions became.
         self.areas = AreaLinks(hass)
         self.entities = EntityLinks(hass)
+        # Home Assistant's xknxproject, once known (it changes only with Home Assistant).
+        self.xknxproject: str | None = None
 
     def knx_state(self) -> dict[str, Any]:
         return {
@@ -146,6 +171,8 @@ class EditorLink:
             try:
                 await self._async_talk(socket, outbox, run)
             finally:
+                # It belongs to this editor run.
+                ir.async_delete_issue(self.hass, DOMAIN, ISSUE_XKNXPROJECT_UNSUPPORTED)
                 unsubscribe()
                 sender.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -157,12 +184,16 @@ class EditorLink:
         outbox: asyncio.Queue[dict[str, Any]],
         run: int,
     ) -> None:
+        if self.xknxproject is None:
+            self.xknxproject = await self.hass.async_add_executor_job(xknxproject_version)
         outbox.put_nowait(
             {
                 "type": "hello",
                 "protocol": PROTOCOL,
                 "integration": self.version,
                 "home_assistant": HA_VERSION,
+                # The format of the project data the KNX integration takes.
+                "xknxproject": self.xknxproject,
             }
         )
         self.connected = True
@@ -220,12 +251,14 @@ class EditorLink:
         if not isinstance(message, dict):
             return
         kind = message.get("type")
-        if kind == "hello" and message.get("protocol") != PROTOCOL:
-            _LOGGER.warning(
-                "The editor speaks link protocol %s, this integration %s: update both",
-                message.get("protocol"),
-                PROTOCOL,
-            )
+        if kind == "hello":
+            if message.get("protocol") != PROTOCOL:
+                _LOGGER.warning(
+                    "The editor speaks link protocol %s, this integration %s: update both",
+                    message.get("protocol"),
+                    PROTOCOL,
+                )
+            self._check_xknxproject(message.get("xknxproject_versions"))
         elif kind == "set_project":
             error: str | None = None
             try:
@@ -319,3 +352,28 @@ class EditorLink:
                 _LOGGER.exception("The KNX integration's entity suggestions could not be read")
                 found["error"] = str(failure) or type(failure).__name__
             outbox.put_nowait(found)
+
+    def _check_xknxproject(self, versions: Any) -> None:
+        """The repair issue while the editor cannot write project data for Home Assistant's
+        xknxproject: ``versions`` are the major.minor versions it can (from its hello; an older
+        editor names none, and its project goes to the KNX integration as before)."""
+        installed = self.xknxproject
+        wanted = _major_minor(installed) if installed else None
+        names = [v for v in versions if isinstance(v, str)] if isinstance(versions, list) else None
+        if installed is None or names is None or wanted in {_major_minor(n) for n in names}:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_XKNXPROJECT_UNSUPPORTED)
+            return
+        _LOGGER.warning(
+            "The editor writes project data for xknxproject %s, Home Assistant uses %s",
+            ", ".join(names),
+            installed,
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            ISSUE_XKNXPROJECT_UNSUPPORTED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_XKNXPROJECT_UNSUPPORTED,
+            translation_placeholders={"version": installed, "supported": ", ".join(names)},
+        )

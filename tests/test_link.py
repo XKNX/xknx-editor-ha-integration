@@ -2,7 +2,8 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from importlib import metadata
 from typing import Any
 from unittest.mock import patch
 
@@ -11,12 +12,18 @@ import pytest
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from custom_components.xknx_editor import link as link_module
-from custom_components.xknx_editor.const import EDITOR_COOKIE
+from custom_components.xknx_editor.const import DOMAIN, EDITOR_COOKIE
 from custom_components.xknx_editor.knx_bridge import KnxError
-from custom_components.xknx_editor.link import PROTOCOL, EditorLink
+from custom_components.xknx_editor.link import (
+    ISSUE_XKNXPROJECT_UNSUPPORTED,
+    PROTOCOL,
+    EditorLink,
+    xknxproject_version,
+)
 
 PASSWORD = "editor-password"
 # What the state of the KNX integration says while there is none.
@@ -33,7 +40,9 @@ pytestmark = pytest.mark.usefixtures("socket_enabled")
 class _Editor:
     """The editor's sign-in and its ``/host`` websocket, driven by the test."""
 
-    def __init__(self) -> None:
+    def __init__(self, versions: Any = None) -> None:
+        # The xknxproject versions its hello names (None: an older editor, which names none).
+        self.versions = versions
         self.server: TestServer | None = None
         self.running = True
         self.received: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -62,11 +71,23 @@ class _Editor:
             return socket
         self.connections += 1
         self.socket = socket
-        await socket.send_json({"type": "hello", "protocol": PROTOCOL, "editor": "0.9.12"})
+        await socket.send_json(self.hello(self.versions))
         async for message in socket:
             if message.type is WSMsgType.TEXT:
                 await self.received.put(message.json())
         return socket
+
+    @staticmethod
+    def hello(versions: Any) -> dict[str, Any]:
+        hello = {"type": "hello", "protocol": PROTOCOL, "editor": "0.9.12"}
+        return hello if versions is None else {**hello, "xknxproject_versions": versions}
+
+    async def handled(self) -> None:
+        """Until the link has handled everything sent before (it answers in order)."""
+        assert self.socket is not None
+        await self.socket.send_json({"type": "function_suggestions", "id": "sync"})
+        while (await self.next("result"))["id"] != "sync":
+            pass
 
     async def next(self, kind: str) -> dict[str, Any]:
         while True:
@@ -85,8 +106,20 @@ class _Manager:
 
 
 @pytest.fixture
-async def editor() -> AsyncGenerator[_Editor]:
-    fake = _Editor()
+def editor_versions() -> Any:
+    """The xknxproject versions the editor's hello names (parametrized by tests)."""
+    return None
+
+
+@pytest.fixture
+def installed() -> str | None:
+    """Home Assistant's xknxproject (parametrized by tests)."""
+    return "3.12.0"
+
+
+@pytest.fixture
+async def editor(editor_versions: Any) -> AsyncGenerator[_Editor]:
+    fake = _Editor(editor_versions)
     app = web.Application()
     app.router.add_post("/login", fake.login)
     app.router.add_get("/host", fake.host)
@@ -98,12 +131,15 @@ async def editor() -> AsyncGenerator[_Editor]:
 
 @pytest.fixture
 async def linked(
-    hass: HomeAssistant, editor: _Editor
+    hass: HomeAssistant, editor: _Editor, installed: str | None
 ) -> AsyncGenerator[tuple[EditorLink, _Manager]]:
     client = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
     manager = _Manager(editor, client)
     link = EditorLink(hass, manager, "0.9.12")  # type: ignore[arg-type]
-    with patch.object(link_module, "_POLL_SECONDS", 0.05):
+    with (
+        patch.object(link_module, "_POLL_SECONDS", 0.05),
+        patch.object(link_module, "xknxproject_version", return_value=installed),
+    ):
         task = asyncio.create_task(link.async_run())
         yield link, manager
         task.cancel()
@@ -120,6 +156,7 @@ async def test_the_link_reports_the_knx_integration(
     assert hello["protocol"] == PROTOCOL
     assert hello["integration"] == "0.9.12"
     assert hello["home_assistant"]
+    assert hello["xknxproject"] == "3.12.0"
     assert await editor.next("knx") == {
         "type": "knx",
         "loaded": False,
@@ -407,3 +444,90 @@ async def test_entities_are_checked_and_created_for_the_editor(
     await editor.socket.send_json({"type": "check_entities", "id": 6, "entities": "x"})
     result = await editor.next("result")
     assert result["id"] == 6 and result["error"]
+
+
+def _issue(hass: HomeAssistant) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_XKNXPROJECT_UNSUPPORTED)
+
+
+async def _until(check: Callable[[], bool]) -> None:
+    for _ in range(500):
+        if check():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("never")
+
+
+def test_home_assistants_xknxproject_version() -> None:
+    # The installed package's, which the KNX integration parses and checks project data with.
+    assert xknxproject_version() == metadata.version("xknxproject")
+    with patch.object(metadata, "version", side_effect=metadata.PackageNotFoundError):
+        assert xknxproject_version() is None
+
+
+@pytest.mark.parametrize("installed", [None])
+async def test_hello_without_home_assistants_xknxproject(
+    hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
+) -> None:
+    assert (await editor.next("hello"))["xknxproject"] is None
+
+
+@pytest.mark.parametrize("editor_versions", [["3.9", "3.10", "3.11"]])
+async def test_an_editor_without_home_assistants_xknxproject_raises_an_issue(
+    hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
+) -> None:
+    await _until(lambda: _issue(hass) is not None)
+    issue = _issue(hass)
+    assert issue is not None
+    assert not issue.is_fixable
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_key == ISSUE_XKNXPROJECT_UNSUPPORTED
+    assert issue.translation_placeholders == {"version": "3.12.0", "supported": "3.9, 3.10, 3.11"}
+
+    # The editor names it now: gone.
+    assert editor.socket is not None
+    await editor.socket.send_json(editor.hello(["3.11", "3.12"]))
+    await editor.handled()
+    assert _issue(hass) is None
+    await editor.socket.send_json(editor.hello(["3.11"]))
+    await _until(lambda: _issue(hass) is not None)
+
+    # The link ends: gone, also while the editor does not let it in again.
+    editor.refuse = True
+    await editor.socket.close()
+    await _until(lambda: _issue(hass) is None)
+
+
+@pytest.mark.parametrize(
+    ("installed", "editor_versions"),
+    [
+        # The same major.minor, whatever the patch version.
+        ("3.12.1", ["3.9", "3.10", "3.11", "3.12"]),
+        # An older editor, which names no versions: its project goes as before.
+        ("3.12.0", None),
+        ("3.12.0", "3.12"),
+        # Home Assistant's version is not known.
+        (None, ["3.9"]),
+    ],
+)
+async def test_no_issue_while_the_editor_writes_home_assistants_xknxproject(
+    hass: HomeAssistant, editor: _Editor, linked: tuple[EditorLink, _Manager]
+) -> None:
+    await editor.next("hello")
+    await editor.handled()
+    assert _issue(hass) is None
+
+
+@pytest.mark.parametrize("editor_versions", [["3.9"]])
+async def test_the_issue_ends_with_the_link(hass: HomeAssistant, editor: _Editor) -> None:
+    client = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
+    link = EditorLink(hass, _Manager(editor, client), "0.9.12")  # type: ignore[arg-type]
+    with patch.object(link_module, "xknxproject_version", return_value="3.12.0"):
+        task = asyncio.create_task(link.async_run())
+        await _until(lambda: _issue(hass) is not None)
+        # The config entry unloads.
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    assert _issue(hass) is None
+    await client.close()

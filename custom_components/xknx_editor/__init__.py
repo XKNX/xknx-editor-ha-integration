@@ -17,6 +17,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -33,7 +34,7 @@ from .const import (
     REQUIREMENTS_URL,
     STATIC_URL,
 )
-from .link import EditorLink
+from .link import ISSUE_XKNXPROJECT_UNSUPPORTED, EditorLink
 from .manager import EditorManager
 from .proxy import EditorProxyView, McpProxyView
 
@@ -101,6 +102,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: XknxEditorConfigEntry) 
     """Stop the editor and leave the sidebar."""
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     await entry.runtime_data.async_stop()
+    # Its link ends with it.
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_XKNXPROJECT_UNSUPPORTED)
     return True
 
 

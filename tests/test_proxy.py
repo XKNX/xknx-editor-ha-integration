@@ -12,6 +12,7 @@ import pytest
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
@@ -27,6 +28,7 @@ from custom_components.xknx_editor.const import (
     SESSION_COOKIE,
     UI_URL,
 )
+from custom_components.xknx_editor.link import ISSUE_XKNXPROJECT_UNSUPPORTED
 from custom_components.xknx_editor.manager import EditorManager
 from custom_components.xknx_editor.proxy import Sessions
 
@@ -418,11 +420,21 @@ async def test_panel_while_loaded(hass: HomeAssistant, manager: EditorManager) -
     version = hashlib.sha256(script.read_bytes()).hexdigest()[:12]
     module_url = panels["xknx-editor"].config["_panel_custom"]["module_url"]
     assert module_url.endswith(f"/panel.js?v={version}")
+    # The link's repair issue goes with it.
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_XKNXPROJECT_UNSUPPORTED,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_XKNXPROJECT_UNSUPPORTED,
+    )
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     with patch.object(EditorManager, "async_stop") as stop:
         assert await hass.config_entries.async_unload(entry.entry_id)
     stop.assert_awaited_once()
     assert "xknx-editor" not in panels
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_XKNXPROJECT_UNSUPPORTED) is None
 
 
 async def test_mcp_through_home_assistant(
