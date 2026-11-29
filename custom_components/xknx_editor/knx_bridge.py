@@ -268,14 +268,15 @@ def validate_entity(
 
 
 def _validation_text(validation_error: Any) -> str:
-    """The KNX integration's validation errors as one text: each with where it is."""
+    """The KNX integration's validation errors as one text: each with where it is (its
+    ``message``, ``error_message`` in older KNX integrations)."""
     errors = validation_error.get("errors") if isinstance(validation_error, dict) else None
     if not isinstance(errors, list) or not errors:
         return str(validation_error)
     parts = []
     for error in errors:
         path = ".".join(str(p) for p in error.get("path") or [] if p != "data")
-        message = str(error.get("error_message", ""))
+        message = str(error.get("message") or error.get("error_message") or "")
         parts.append(f"{path}: {message}" if path else message)
     return "; ".join(parts)
 

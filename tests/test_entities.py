@@ -1,7 +1,9 @@
 """Entities for the editor's building functions: checked and created as the KNX panel does,
 following their functions; the KNX integration's time server and keys."""
 
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -21,7 +23,7 @@ from custom_components.xknx_editor.knx_bridge import (
 )
 
 # The KNX integration's own validation and storage form.
-pytest.importorskip("homeassistant.components.knx.storage.entity_store_validation")
+validation = pytest.importorskip("homeassistant.components.knx.storage.entity_store_validation")
 to_storage_dict = pytest.importorskip(
     "homeassistant.components.knx.storage.config_store"
 ).to_storage_dict
@@ -93,7 +95,10 @@ async def test_candidates_are_checked_by_the_knx_integration(hass: HomeAssistant
         ]
     )
     assert checks["g:function:1"] is None
-    assert checks["g:function:2"] and "ga_switch" in checks["g:function:2"]
+    # Where, and the KNX integration's reason.
+    reason = checks["g:function:2"]
+    where = "knx.ga_switch.write: "
+    assert reason is not None and reason.startswith(where) and len(reason) > len(where)
     with pytest.raises(ValueError):
         links.check([{"key": "x"}])
 
@@ -217,6 +222,200 @@ async def test_a_climate_entity_keeps_its_settings_from_home_assistant(
     assert target["ga_temperature_target"]["state"] == "3/2/2"
     assert target["min_temp"] == 15
     assert stored["ga_temperature_current"]["passive"] == ["3/1/9"]
+
+
+async def test_a_function_with_a_new_address_gives_it_to_its_entity(hass: HomeAssistant) -> None:
+    knx = _KnxModule(hass)
+    hass.data["knx"] = knx
+    links = EntityLinks(hass)
+    created, _errors = await links.async_create([_light("g:function:1", "Ceiling")])
+    entity_id = created["g:function:1"]
+    stored = knx.config_store.stored[entity_id]["data"]["knx"]
+    assert stored.get("ga_brightness") is None
+    # The light can be dimmed now.
+    brightness = {"write": "1/1/2", "state": "1/1/3", "passive": []}
+    updated, errors = await links.async_update(
+        [
+            {
+                "key": "g:function:1",
+                "knx": {
+                    "ga_switch": {"write": "1/1/1", "state": None},
+                    "ga_brightness": brightness,
+                },
+            }
+        ]
+    )
+    assert (updated, errors) == (["g:function:1"], {})
+    stored = knx.config_store.stored[entity_id]["data"]["knx"]
+    assert stored["ga_brightness"] == brightness
+
+
+async def test_requests_of_another_form_are_refused(hass: HomeAssistant) -> None:
+    knx = _KnxModule(hass)
+    hass.data["knx"] = knx
+    links = EntityLinks(hass)
+    created, _errors = await links.async_create([_light("g:function:1", "Ceiling")])
+    for entities in ("g:function:1", [{"knx": {}}], [{"key": "g:function:1"}, "x"]):
+        with pytest.raises(ValueError):
+            await links.async_update(entities)
+    # Not a configuration: the entity stays as it is.
+    updated, errors = await links.async_update([{"key": "g:function:1", "knx": "1/1/1"}])
+    assert (updated, errors) == ([], {"g:function:1": "not a KNX configuration"})
+    stored = knx.config_store.stored[created["g:function:1"]]["data"]["knx"]
+    assert stored["ga_switch"]["write"] == "1/1/1"
+
+
+async def test_one_failing_entity_does_not_stop_the_others(hass: HomeAssistant) -> None:
+    knx = _KnxModule(hass)
+    hass.data["knx"] = knx
+    store = knx.config_store
+    links = EntityLinks(hass)
+    create, update, delete = store.create_entity, store.update_entity, store.delete_entity
+
+    async def create_some(platform: str, data: Any) -> str:
+        if data.entity.name == "Wall":
+            raise RuntimeError("storage full")
+        if data.entity.name == "Floor":
+            raise RuntimeError
+        if data.entity.name == "Nothing":
+            return ""
+        return await create(platform, data)
+
+    store.create_entity = create_some
+    created, errors = await links.async_create(
+        [
+            _light("g:function:1", "Ceiling"),
+            _light("g:function:2", "Wall"),
+            _light("g:function:3", "Floor"),
+            _light("g:function:4", "Nothing"),
+            _light("g:function:5", "Desk"),
+        ]
+    )
+    assert set(created) == {"g:function:1", "g:function:5"}
+    assert errors == {
+        "g:function:2": "storage full",
+        "g:function:3": "RuntimeError",
+        "g:function:4": "the KNX integration created no entity",
+    }
+
+    async def update_some(platform: str, entity_id: str, data: Any) -> None:
+        if entity_id == created["g:function:1"]:
+            raise RuntimeError("locked")
+        await update(platform, entity_id, data)
+
+    store.update_entity = update_some
+    knx_config = {"ga_switch": {"write": "2/1/1", "state": None, "passive": []}}
+    updated, errors = await links.async_update(
+        [{"key": "g:function:1", "knx": knx_config}, {"key": "g:function:5", "knx": knx_config}]
+    )
+    assert (updated, errors) == (["g:function:5"], {"g:function:1": "locked"})
+
+    async def delete_some(entity_id: str) -> None:
+        if entity_id == created["g:function:1"]:
+            raise RuntimeError
+        await delete(entity_id)
+
+    store.delete_entity = delete_some
+    removed, errors = await links.async_delete(["g:function:1", "g:function:5"])
+    assert (removed, errors) == (["g:function:5"], {"g:function:1": "RuntimeError"})
+    # The one not removed stays linked.
+    assert links.links == {"g:function:1": created["g:function:1"]}
+
+
+async def test_an_entity_no_longer_in_the_knx_panel(hass: HomeAssistant) -> None:
+    knx = _KnxModule(hass)
+    hass.data["knx"] = knx
+    links = EntityLinks(hass)
+    created, _errors = await links.async_create([_light("g:function:1", "Ceiling")])
+    entity_id = created["g:function:1"]
+    # Its configuration is gone from the KNX panel's store (the entity is still registered).
+    del knx.config_store.stored[entity_id]
+    assert links.snapshot()["configs"] == {entity_id: None}
+    updated, errors = await links.async_update(
+        [{"key": "g:function:1", "knx": {"ga_switch": {"write": "2/1/1", "state": None}}}]
+    )
+    assert updated == []
+    assert errors["g:function:1"].startswith(f"{entity_id} is not an entity of the KNX panel")
+
+
+async def test_without_the_knx_integration_the_entities_stay(hass: HomeAssistant) -> None:
+    hass.data["knx"] = _KnxModule(hass)
+    links = EntityLinks(hass)
+    created, _errors = await links.async_create([_light("g:function:1", "Ceiling")])
+    entity_id = created["g:function:1"]
+
+    # While the KNX integration sets up: its project, no store yet.
+    hass.data["knx"] = SimpleNamespace(project=object())
+    created_now, errors = await links.async_create([_light("g:function:2", "Wall")])
+    assert (created_now, errors) == ({}, {"g:function:2": "the KNX integration is not set up"})
+
+    # Unloaded: nothing changes, the links stay.
+    del hass.data["knx"]
+    assert links.snapshot()["configs"] == {entity_id: None}
+    knx_config = {"ga_switch": {"write": "2/1/1", "state": None}}
+    assert await links.async_update([{"key": "g:function:1", "knx": knx_config}]) == (
+        [],
+        {"g:function:1": "the KNX integration is not set up"},
+    )
+    assert await links.async_delete(["g:function:1"]) == (
+        [],
+        {"g:function:1": "the KNX integration is not set up"},
+    )
+    assert links.links == {"g:function:1": entity_id}
+    with pytest.raises(KnxError, match="not set up"):
+        await async_set_time_server(hass, {"time": "0/0/1"})
+
+
+@pytest.mark.parametrize(
+    ("validation_error", "reason"),
+    [
+        # Older KNX integrations name the reason error_message.
+        (
+            {
+                "errors": [
+                    {"path": ["data", "knx", "ga_switch", "write"], "error_message": "required"},
+                    {"path": [], "error_message": "no switch"},
+                ]
+            },
+            "knx.ga_switch.write: required; no switch",
+        ),
+        # Another form: as it is.
+        ("not a light", "not a light"),
+    ],
+)
+async def test_why_another_knx_integration_refuses(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, validation_error: Any, reason: str
+) -> None:
+    hass.data["knx"] = _KnxModule(hass)
+
+    def refuse(_data: Any) -> Any:
+        raise validation.EntityStoreValidationException(validation_error)
+
+    monkeypatch.setattr(validation, "validate_entity_data", refuse)
+    assert EntityLinks(hass).check([_light("g:function:1", "Ceiling")]) == {"g:function:1": reason}
+
+
+async def test_a_knx_integration_without_entity_validation(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hass.data["knx"] = _KnxModule(hass)
+    monkeypatch.setitem(
+        sys.modules, "homeassistant.components.knx.storage.entity_store_validation", None
+    )
+    reason = EntityLinks(hass).check([_light("g:function:1", "Ceiling")])["g:function:1"]
+    assert reason is not None
+    assert reason.startswith("this version of the KNX integration is not supported")
+
+
+async def test_a_knx_integration_without_a_time_server(hass: HomeAssistant) -> None:
+    knx = _KnxModule(hass)
+    hass.data["knx"] = knx
+
+    def missing() -> dict[str, Any]:
+        raise KeyError("time_server")
+
+    knx.config_store.get_time_server_config = missing
+    assert time_server(hass) is None
 
 
 async def test_the_time_server(hass: HomeAssistant) -> None:
