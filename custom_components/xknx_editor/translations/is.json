@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XKNX Editor",
+        "description": "XKNX Editor, KNX-verkefnaritillinn, birtist í hliðarstikunni hjá stjórnendum. Við fyrstu ræsingu setur hann sig upp í eigið umhverfi í stillingamöppu Home Assistant, sem tekur nokkrar mínútur og krefst internetaðgangs."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "XKNX Editor hefur þegar verið settur upp."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Valkostir XKNX Editor",
+        "data": {
+          "allow_non_admins": "Ritill fyrir alla notendur",
+          "requirements": "Kröfuskrá"
+        },
+        "data_description": {
+          "allow_non_admins": "Notendur sem eru ekki stjórnendur sjá líka XKNX Editor í hliðarstikunni og geta notað MCP-þjón hans með eigin langlífum aðgangstóka. Ritillinn hefur engin eigin hlutverk: allir sem nota hann geta breytt verkefninu og forritað tæki á KNX-gagnabrautinni.",
+          "requirements": "Hafðu autt fyrir útgáfu ritilsins sem fylgir þessari samþættingu. Annars vefslóð eða slóð á Home Assistant-hýsilinn að annarri kröfuskrá, t.d. til að prófa prufuútgáfu ritilsins."
+        }
+      }
+    }
+  },
+  "issues": {
+    "not_running": {
+      "title": "XKNX Editor er ekki í gangi",
+      "description": "{status}\n\n```\n{detail}\n```\n\nSamþættingin reynir sjálf aftur. Greiningargögn hennar innihalda frekari upplýsingar fyrir villutilkynningu."
+    },
+    "xknxproject_unsupported": {
+      "title": "XKNX Editor getur ekki sent verkefnið sitt til KNX-samþættingarinnar",
+      "description": "Home Assistant notar xknxproject {version}, þessi útgáfa ritilsins styður {supported}. Uppfærðu XKNX Editor-samþættinguna."
+    }
+  }
+}

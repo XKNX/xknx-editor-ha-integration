@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XKNX Editor",
+        "description": "XKNX Editor, editorul de proiecte KNX, apare în bara laterală pentru administratori. La prima pornire se instalează într-un mediu propriu în folderul de configurare Home Assistant, ceea ce durează câteva minute și necesită acces la internet."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "XKNX Editor este deja configurat."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opțiuni XKNX Editor",
+        "data": {
+          "allow_non_admins": "Editor pentru toți utilizatorii",
+          "requirements": "Fișier de cerințe"
+        },
+        "data_description": {
+          "allow_non_admins": "Și utilizatorii care nu sunt administratori văd XKNX Editor în bara laterală și pot folosi serverul său MCP cu propriul token de acces de lungă durată. Editorul nu are roluri proprii: oricine îl folosește poate modifica proiectul și programa dispozitive pe magistrala KNX.",
+          "requirements": "Lăsați gol pentru versiunea editorului acestei integrări. Altfel, un URL sau o cale pe gazda Home Assistant către alt fișier de cerințe, de ex. pentru a încerca o compilare a editorului."
+        }
+      }
+    }
+  },
+  "issues": {
+    "not_running": {
+      "title": "XKNX Editor nu rulează",
+      "description": "{status}\n\n```\n{detail}\n```\n\nIntegrarea reîncearcă automat. Datele sale de diagnosticare conțin mai multe detalii pentru un raport de problemă."
+    },
+    "xknxproject_unsupported": {
+      "title": "XKNX Editor nu își poate trimite proiectul către integrarea KNX",
+      "description": "Home Assistant folosește xknxproject {version}, această versiune a editorului acceptă {supported}. Actualizați integrarea XKNX Editor."
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XKNX Editor",
+        "description": "XKNX Editor, urejevalnik projektov KNX, se skrbnikom prikaže v stranski vrstici. Ob prvem zagonu se namesti v lastno okolje v konfiguracijski mapi Home Assistant, kar traja nekaj minut in zahteva dostop do interneta."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "XKNX Editor je že nastavljen."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Možnosti XKNX Editor",
+        "data": {
+          "allow_non_admins": "Urejevalnik za vse uporabnike",
+          "requirements": "Datoteka z zahtevami"
+        },
+        "data_description": {
+          "allow_non_admins": "XKNX Editor v stranski vrstici vidijo tudi uporabniki, ki niso skrbniki, in lahko uporabljajo njegov strežnik MCP s svojim dolgotrajnim žetonom za dostop. Urejevalnik nima lastnih vlog: vsak, ki ga uporablja, lahko spreminja projekt in programira naprave na vodilu KNX.",
+          "requirements": "Pustite prazno za različico urejevalnika te integracije. Sicer URL ali pot na gostitelju Home Assistant do druge datoteke z zahtevami, npr. za preizkus gradnje urejevalnika."
+        }
+      }
+    }
+  },
+  "issues": {
+    "not_running": {
+      "title": "XKNX Editor ne deluje",
+      "description": "{status}\n\n```\n{detail}\n```\n\nIntegracija samodejno poskusi znova. Njeni diagnostični podatki vsebujejo več podrobnosti za prijavo težave."
+    },
+    "xknxproject_unsupported": {
+      "title": "XKNX Editor ne more poslati svojega projekta integraciji KNX",
+      "description": "Home Assistant uporablja xknxproject {version}, ta različica urejevalnika podpira {supported}. Posodobite integracijo XKNX Editor."
+    }
+  }
+}

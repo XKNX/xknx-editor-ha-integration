@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XKNX Editor",
+        "description": "XKNX Editor, editor projektov KNX, sa administrátorom zobrazí na bočnom paneli. Pri prvom spustení sa nainštaluje do vlastného prostredia v konfiguračnom priečinku Home Assistant, čo trvá niekoľko minút a vyžaduje prístup na internet."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "XKNX Editor je už nastavený."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Možnosti XKNX Editor",
+        "data": {
+          "allow_non_admins": "Editor pre všetkých používateľov",
+          "requirements": "Súbor požiadaviek"
+        },
+        "data_description": {
+          "allow_non_admins": "XKNX Editor uvidia na bočnom paneli aj používatelia, ktorí nie sú administrátormi, a môžu používať jeho server MCP so svojím vlastným dlhodobým prístupovým tokenom. Editor nemá vlastné roly: ktokoľvek ho používa, môže meniť projekt a programovať zariadenia na zbernici KNX.",
+          "requirements": "Ponechajte prázdne pre verziu editora tejto integrácie. Inak URL alebo cesta na hostiteľovi Home Assistant k inému súboru požiadaviek, napr. na vyskúšanie zostavy editora."
+        }
+      }
+    }
+  },
+  "issues": {
+    "not_running": {
+      "title": "XKNX Editor nebeží",
+      "description": "{status}\n\n```\n{detail}\n```\n\nIntegrácia to automaticky skúsi znova. Jej diagnostické údaje obsahujú ďalšie podrobnosti pre hlásenie chyby."
+    },
+    "xknxproject_unsupported": {
+      "title": "XKNX Editor nemôže odoslať svoj projekt integrácii KNX",
+      "description": "Home Assistant používa xknxproject {version}, táto verzia editora podporuje {supported}. Aktualizujte integráciu XKNX Editor."
+    }
+  }
+}

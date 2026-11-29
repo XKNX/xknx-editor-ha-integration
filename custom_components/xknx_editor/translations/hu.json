@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XKNX Editor",
+        "description": "Az XKNX Editor, a KNX-projektszerkesztő, a rendszergazdák számára jelenik meg az oldalsávon. Első indításakor saját környezetbe telepíti magát a Home Assistant konfigurációs mappájában, ami néhány percig tart, és internet-hozzáférést igényel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Az XKNX Editor már be van állítva."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "XKNX Editor beállításai",
+        "data": {
+          "allow_non_admins": "Szerkesztő minden felhasználónak",
+          "requirements": "Követelményfájl"
+        },
+        "data_description": {
+          "allow_non_admins": "A nem rendszergazda felhasználók is látják az XKNX Editort az oldalsávon, és saját hosszú élettartamú hozzáférési tokenjükkel használhatják az MCP-kiszolgálóját. A szerkesztőnek nincsenek saját szerepkörei: aki használja, módosíthatja a projektet, és programozhatja az eszközöket a KNX-buszon.",
+          "requirements": "Hagyja üresen ennek az integrációnak a szerkesztőkiadásához. Ellenkező esetben egy másik követelményfájl URL-je vagy elérési útja a Home Assistant gazdagépén, pl. egy szerkesztő-build kipróbálásához."
+        }
+      }
+    }
+  },
+  "issues": {
+    "not_running": {
+      "title": "Az XKNX Editor nem fut",
+      "description": "{status}\n\n```\n{detail}\n```\n\nAz integráció magától újrapróbálkozik. A diagnosztikai adatai további részleteket tartalmaznak a hibajelentéshez."
+    },
+    "xknxproject_unsupported": {
+      "title": "Az XKNX Editor nem tudja elküldeni a projektjét a KNX integrációnak",
+      "description": "A Home Assistant az xknxproject {version} verzióját használja, a szerkesztő ezen verziója ezeket támogatja: {supported}. Frissítse az XKNX Editor integrációt."
+    }
+  }
+}
