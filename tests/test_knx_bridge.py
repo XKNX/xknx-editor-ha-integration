@@ -34,6 +34,7 @@ from custom_components.xknx_editor.knx_bridge import (
 # The KNX integration's own classes: what the bridge reaches into.
 knx_project = pytest.importorskip("homeassistant.components.knx.project")
 knx_component = pytest.importorskip("homeassistant.components.knx")
+knx_storage = pytest.importorskip("homeassistant.components.knx.storage")
 xknx_module = pytest.importorskip("xknx")
 xknxproject_version = pytest.importorskip("xknxproject.__version__").__version__
 
@@ -54,6 +55,8 @@ class _KnxModule:
         )
         # The entities by group address (KNXModule.get_group_address_entities).
         self.entities: dict[str, list[dict[str, Any]]] = {}
+        # The entities configured in its UI, none (the entity suggestions read them).
+        self.config_store = SimpleNamespace(data={"entities": {}})
 
     def get_group_address_entities(self) -> dict[str, list[dict[str, Any]]]:
         return self.entities
@@ -170,7 +173,12 @@ async def test_without_the_knx_integration(hass: HomeAssistant) -> None:
         await async_set_project(hass, _project("1/2/3"))
 
 
-async def test_a_knx_integration_without_the_parts_used(hass: HomeAssistant) -> None:
+async def test_a_knx_integration_without_the_parts_used(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An older KNX integration: without its own way to take project data either.
+    monkeypatch.delattr(knx_component, "async_set_project", raising=False)
+
     class _Other:
         def __init__(self) -> None:
             self.project = object()
@@ -228,9 +236,12 @@ def suggestions_module(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamesp
         return module.answer
 
     module.async_get_entity_suggestions = get
+    # Also in place of a real module imported before: the bridge's import takes the package's
+    # attribute then.
     monkeypatch.setitem(
         sys.modules, "homeassistant.components.knx.storage.entity_suggestions", module
     )
+    monkeypatch.setattr(knx_storage, "entity_suggestions", module, raising=False)
     knx_bridge._suggestions_module.cache_clear()
     yield module
     knx_bridge._suggestions_module.cache_clear()
@@ -268,6 +279,7 @@ async def test_no_function_suggestions_of_an_older_knx_integration(
     monkeypatch.setitem(
         sys.modules, "homeassistant.components.knx.storage.entity_suggestions", None
     )
+    monkeypatch.delattr(knx_storage, "entity_suggestions", raising=False)
     knx_bridge._suggestions_module.cache_clear()
     try:
         assert not function_suggestions_available(hass)
@@ -275,6 +287,45 @@ async def test_no_function_suggestions_of_an_older_knx_integration(
             await async_function_suggestions(hass)
     finally:
         knx_bridge._suggestions_module.cache_clear()
+
+
+async def test_the_function_suggestions_of_the_installed_knx_integration(
+    hass: HomeAssistant, knx: _KnxModule
+) -> None:
+    # The entity suggestions of the installed Home Assistant itself, not a stand-in.
+    knx_bridge._suggestions_module.cache_clear()
+    if not function_suggestions_available(hass):
+        pytest.skip("this KNX integration suggests no entities for building functions")
+    assert await async_function_suggestions(hass) == {
+        "suggestions": [],
+        "hints": {"state": "no_project"},
+    }
+    project = _project("1/2/3")
+    project["functions"] = {
+        "F-1": {
+            "function_type": "FT-1",
+            "group_addresses": {
+                "GA-1": {
+                    "address": "1/2/3",
+                    "name": "Light 1/2/3",
+                    "project_uid": None,
+                    "role": "SwitchOnOff",
+                }
+            },
+            "identifier": "F-1",
+            "name": "Ceiling Light",
+            "project_uid": None,
+            "space_id": "",
+            "usage_text": "",
+        }
+    }
+    await async_set_project(hass, project)
+    result = await async_function_suggestions(hass)
+    assert [
+        (suggestion["id"], suggestion["source"], suggestion["suggested_name"])
+        for suggestion in result["suggestions"]
+    ] == [("fn_F-1", "fn", "Ceiling Light")]
+    assert result["hints"] == {"state": "ok", "function_types_found": ["FT-1"]}
 
 
 async def test_no_function_suggestions_without_the_knx_integration(hass: HomeAssistant) -> None:
