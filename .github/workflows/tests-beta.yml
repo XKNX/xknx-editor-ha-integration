@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv venv --python 3.14
       # The newest release, a beta too. Looked up first and installed by its exact version: a
       # range such as ">=2026.11.0b0" lets uv take betas of 2026.11.0 only, not of later releases.
