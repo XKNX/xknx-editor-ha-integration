@@ -18,7 +18,7 @@ body:
     id: integration
     attributes:
       label: Integration Version
-      placeholder: "0.17.3"
+      placeholder: "0.17.4"
     validations:
       required: true
   - type: input
