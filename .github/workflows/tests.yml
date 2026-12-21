@@ -40,6 +40,10 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
       - run: uv venv --python 3.14
       - run: uv pip install -r requirements_test.txt
+      # The Bluetooth packages as that Home Assistant release pins them: its test fixtures patch
+      # them, and newer releases (habluetooth 10) no longer have what they patch.
+      - run: .venv/bin/python scripts/ha_requirements.py bluetooth > ha-requirements.txt
+      - run: uv pip install -r ha-requirements.txt
       # With the coverage of what [tool.coverage.run] in pyproject.toml lists
       - run: .venv/bin/pytest --cov --cov-report=xml
       # Only uploaded for now: .codecov.yml turns off the status checks and comments on PRs.

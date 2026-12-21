@@ -36,8 +36,9 @@ jobs:
           ))')
           echo "pytest-homeassistant $version"
           uv pip install "pytest-homeassistant==$version"
-      # The packages of the KNX and frontend integrations of that release.
-      - run: .venv/bin/python scripts/ha_requirements.py knx frontend > ha-requirements.txt
+      # The packages of the KNX and frontend integrations of that release, and its Bluetooth
+      # packages, which its test fixtures patch.
+      - run: .venv/bin/python scripts/ha_requirements.py knx frontend bluetooth > ha-requirements.txt
       - run: uv pip install -r ha-requirements.txt
       - run: .venv/bin/python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
       - run: .venv/bin/pytest
