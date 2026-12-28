@@ -257,7 +257,7 @@ async def _request(
         )
         await response.prepare(request)
         with contextlib.suppress(aiohttp.ClientPayloadError, ConnectionError):
-            async for data, _ in result.content.iter_chunks():
+            async for data in result.content.iter_any():
                 await response.write(data)
         return response
 

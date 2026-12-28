@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import signal
 from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -248,6 +249,35 @@ async def test_page_through_the_proxy(
     manager.run += 1
     await client.get(UI_URL, cookies={SESSION_COOKIE: session})
     assert editor.logins == 3
+
+
+async def test_answers_without_a_body(
+    hass: HomeAssistant,
+    manager: EditorManager,
+    hass_client_no_auth: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """The editor's page sends HEAD whenever it lost the connection. aiohttp shares one empty
+    stream between such answers, which tells its end differently from the second one on."""
+    session = await session_for(hass_ws_client, hass)
+    client = await hass_client_no_auth()
+    blocked: list[bool] = []
+
+    def stop(*_args: object) -> None:
+        blocked.append(True)
+        raise TimeoutError
+
+    # A blocked event loop runs no timeout of asyncio. Repeated, as the client tries once more.
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 5, 0.5)
+    try:
+        for _ in range(3):
+            response = await client.head(UI_URL, cookies={SESSION_COOKIE: session})
+            assert response.status == 200
+            assert not blocked, "the proxy blocked Home Assistant's event loop"
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 async def test_a_tab_stays_the_same_browser_for_the_editor(
